@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fine-grained-anomaly"
+version = "0.1.0"
+description = "细粒度异常检测功能模块"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pyyaml>=6.0",
+    "pydantic>=2.0",
+    "hypothesis>=6.0",
+    "neo4j>=5.0",
+]
+
+[project.optional-dependencies]
+api = ["fastapi>=0.115.0", "uvicorn[standard]>=0.32.0"]
+dev = ["pytest>=7.0"]
+biomistral = [
+    "transformers>=4.30",
+    "torch",
+    "huggingface_hub>=0.20",
+    "accelerate>=1.1.0",
+    "bitsandbytes>=0.41",
+]
+milvus = ["pymilvus[milvus_lite]>=2.4.2"]
+kuzu = ["kuzu>=0.4.0"]
+embedding = ["sentence-transformers>=2.2.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+python_files = ["test_*.py"]
+markers = [
+    "milvus: 需要真实 Milvus 服务（RUN_MILVUS_TESTS=1 或 pytest -m milvus）",
+    "biomistral: 需要 GPU 与 BioMistral 模型（RUN_BIOMISTRAL_TESTS=1 或 pytest -m biomistral）",
+    "neo4j: 需要真实 Neo4j 服务（RUN_NEO4J_TESTS=1 或 pytest -m neo4j）",
+    "cross_modal: 跨模态 HTTP 集成（RUN_CROSS_MODAL_TESTS=1 或 pytest -m cross_modal）",
+]

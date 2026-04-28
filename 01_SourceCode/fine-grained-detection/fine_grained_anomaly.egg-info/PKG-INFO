@@ -1,0 +1,107 @@
+Metadata-Version: 2.4
+Name: fine-grained-anomaly
+Version: 0.1.0
+Summary: 细粒度异常检测功能模块
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: pydantic>=2.0
+Requires-Dist: hypothesis>=6.0
+Requires-Dist: neo4j>=5.0
+Provides-Extra: api
+Requires-Dist: fastapi>=0.115.0; extra == "api"
+Requires-Dist: uvicorn[standard]>=0.32.0; extra == "api"
+Provides-Extra: dev
+Requires-Dist: pytest>=7.0; extra == "dev"
+Provides-Extra: biomistral
+Requires-Dist: transformers>=4.30; extra == "biomistral"
+Requires-Dist: torch; extra == "biomistral"
+Requires-Dist: huggingface_hub>=0.20; extra == "biomistral"
+Requires-Dist: accelerate>=1.1.0; extra == "biomistral"
+Requires-Dist: bitsandbytes>=0.41; extra == "biomistral"
+Provides-Extra: milvus
+Requires-Dist: pymilvus[milvus_lite]>=2.4.2; extra == "milvus"
+Provides-Extra: kuzu
+Requires-Dist: kuzu>=0.4.0; extra == "kuzu"
+Provides-Extra: embedding
+Requires-Dist: sentence-transformers>=2.2.0; extra == "embedding"
+
+# 细粒度异常检测功能模块（阶段 1 + 阶段 2 无算力版）
+
+本仓库实现医疗报告细粒度异常检测的基础设施、核心数据模型与 RAG 集成。需求、设计与任务清单见本仓库 `docs/`：
+
+- **规格**：[docs/spec.md](docs/spec.md)
+- **设计**：[docs/design.md](docs/design.md)
+- **任务清单**：[docs/tasks.md](docs/tasks.md)
+- **测试数据与路径说明**：[docs/DATA_AND_PATHS.md](docs/DATA_AND_PATHS.md)
+- **知识图谱（推荐 Kùzu）**：[docs/KUZU_SETUP.md](docs/KUZU_SETUP.md)；备选 Neo4j：[docs/NEO4J_SETUP.md](docs/NEO4J_SETUP.md)
+- **跨模态集成说明**：[docs/CROSS_MODAL_INTEGRATION.md](docs/CROSS_MODAL_INTEGRATION.md)
+
+**对外主路径（契约 JSON）**：调用 `fine_grained_anomaly.pipeline.run_anomaly_detection_envelope`，得到 `DetectionEnvelope.to_dict()`（`schema_version`、`status`、`reason_*`、`anomalies` 等齐全）。命令行可参考 `python scripts/run_demo.py`（`--json-lines` / `--quiet` / `--detector-types` / `--cross-modal-http-url` / `--with-cross-modal-http` 等）。旧聚合体 `AnomalyDetectionResult` 仍用于内部与迁移，请用 `models.envelope.from_legacy` 转 Envelope；计划在 **0.2.0** 起不再对外文档推荐使用 `AnomalyDetectionResult` 作为 API 边界。
+
+**与开放集模块衔接**：同工作区 `open_set_detection` 中 `fine_grained_bridge` 将本仓 `DetectionEnvelope["anomalies"]` 映射为开放集上游契约并依次调用 `open_set_detect`；任务与参考实现见该包 [docs/tasks.md](../open_set_detection/docs/tasks.md)。**端到端示例**：`python scripts/run_e2e_fine_grained_open_set.py`（可选 `OPEN_SET_DETECTION_ROOT`）；可选测试 `pytest tests/integration/test_e2e_open_set_bridge.py`。
+
+**集成闭环（部署/服务）**：运行环境与自检见 [docs/OPEN_SET_INTEGRATION_RUNTIME.md](docs/OPEN_SET_INTEGRATION_RUNTIME.md)（毕业设计场景下「本环境即生产」见同文档 [§0](docs/OPEN_SET_INTEGRATION_RUNTIME.md#sec0-thesis-production)）；库入口 `fine_grained_anomaly.integration.run_fine_grained_then_open_set`（含可选开放集单条超时、跨模态策略 `CROSS_MODAL_INTEGRATION_MODE`）；`python scripts/check_open_set_runtime.py`；示例环境变量见 [.env.example](.env.example)。
+
+## 阶段 1 已实现内容
+
+- **目录结构**：`src/fine_grained_anomaly/`（models、config、privacy、anomaly_types）、`tests/`（unit、property）、`config/`
+- **核心数据类**：`Evidence`、`Anomaly`；**遗留聚合**：`AnomalyDetectionResult`（无顶层 `status`/`reason`，新代码请走 Envelope）；`Hallucination`、`VERITASScore`、`HallucinationDetectionResult`
+- **配置**：`config/anomaly_detection.yaml` 模板与 `load_config()`（YAML + 环境变量替换 + Pydantic 校验）
+- **异常类型**：三类枚举（SemanticContradiction、LogicalInconsistency、CrossModalConflict）、SNOMED CT/ICD-10 映射、每类至少 3 个示例、`list_anomaly_types()` / `get_anomaly_type_registry()`
+- **隐私**：PII 检测与脱敏（`redact_pii`、`detect_pii`）、日志过滤器 `SensitiveDataFilter`、加密存储 `SecureStorage`
+- **测试**：单元测试（schemas、config、anomaly_types、privacy）+ 属性测试（结果标准化、异常类型映射与示例、隐私）
+
+## 阶段 2 已实现内容（无算力版）
+
+- **RAG 集成**：`rag/` 子包，`RAGIntegrationService`（复用主项目 VectorStore/DocumentProcessor 注入）、`KnowledgeChunk`、`RetrievalResult`；`retrieve_medical_knowledge`、`retrieve_with_snomed_ct`、`retrieve_with_icd10`；检索不足时警告与 `insufficient_results` 标记
+- **BioMistral 占位**：`ml/` 子包，`MedicalNLPProtocol`（实体提取、症状/诊断提取、NLI 矛盾分数）、`MedicalNLPStub`（无模型，返回空/0）
+- **语义矛盾检测器**：`SemanticContradictionDetector`（RAG + 协议注入），Stub 下辅以规则示例（胸痛/心肺听诊正常等），证据链来自 RAG
+- **逻辑不一致检测器**：`LogicalInconsistencyDetector`（基础版，无知识图谱），Stub + 规则示例（血压正常+高血压等）
+- **统一检测输出**：`DetectionEnvelope` + `run_anomaly_detection_envelope(...)` 编排入口（契约字段稳定，支持 ok/degraded/error 双轨迁移）
+- **跨模态 HTTP**：`HttpCrossModalScorer`（标准库实现），可通过 `config.cross_modal.http_base_url` 自动启用并按 `method_id` 隔离阈值。
+
+  HTTP 约定：`POST {http_base_url}{http_path}` 默认 `/score`，请求 JSON 为 `{"image_ref":"...","text":"...","method_id":"..."}`；成功响应 `{"score": 0.0-1.0}`，失败响应 `{"error":"..."}` 或任意非 2xx 都会在上层映射为 `DetectionEnvelope.status=degraded` 且 `reason_code=cross_modal_unavailable`。
+- **测试**：RAG 单元/属性测试（Mock VectorStore）、语义矛盾/逻辑不一致检测器单元测试（Mock RAG + Stub）；Milvus 真实连接测试已标记跳过
+
+**说明**：任务 2.3（BioMistral 模型）、2.4 及依赖真实 Milvus 的 2.2.2 在无算力环境下已跳过；有 GPU 时执行 `pip install -e ".[biomistral]"`（含 `accelerate>=1.1.0` 以兼容 transformers 5.x）、设置 `RUN_BIOMISTRAL_TESTS=1` 后运行 `pytest tests/unit/test_biomistral.py -m biomistral`。详见工作区 Cursor 规则 `conda-cma-environment.mdc`（conda `cma` + 集成/GPU 环境变量）。
+
+## 环境与运行
+
+- Python 3.10+
+- 依赖：`pip install -e ".[dev]"`（见 `pyproject.toml`）
+
+运行测试（不依赖 GPU/Milvus/图库；推荐使用 Kùzu 适配器见 [docs/KUZU_SETUP.md](docs/KUZU_SETUP.md)；测试数据与路径见 [docs/DATA_AND_PATHS.md](docs/DATA_AND_PATHS.md)）：
+
+```bash
+# 克隆后进入项目根目录
+cd fine-grained-anomaly-detection
+pip install -e ".[dev]"
+python -m pytest tests/ -v
+```
+
+契约示例（需 `config/anomaly_detection.yaml` 中配置 `rag.milvus.lite_db_path`，并已按 [docs/MILVUS_SETUP.md](docs/MILVUS_SETUP.md) / `scripts/setup_milvus_lite.py` 准备 Lite 库）：
+
+```bash
+pip install -e ".[dev,milvus]"
+python scripts/run_demo.py
+python scripts/run_demo.py --json-lines
+```
+
+## 上传到 GitHub
+
+若将本目录作为独立仓库推送到 [GoingFall/fine-grained-anomaly-detection](https://github.com/GoingFall/fine-grained-anomaly-detection)：
+
+1. 在本地本目录下初始化 Git（若尚未初始化）：  
+   `git init`
+2. 添加远程：  
+   `git remote add origin https://github.com/GoingFall/fine-grained-anomaly-detection.git`
+3. 添加并提交所有文件（含 `docs/spec.md`、`docs/design.md`、`docs/tasks.md`、`docs/DATA_AND_PATHS.md`），然后推送：  
+   `git add .` → `git commit -m "..."` → `git push -u origin main`（或你的默认分支名）
+
+上传前已包含：规格/设计/任务清单三份文档（见 `docs/`）、测试数据与路径说明（`docs/DATA_AND_PATHS.md`）。无需附带外部测试数据即可通过当前全部测试。
+
+## 后续阶段
+
+- **阶段 2 补齐**：任务 2.3/2.4（BioMistral 真实模型与测试）、2.2.2 真实 Milvus 连接测试
+- **阶段 3**：知识图谱（Kùzu 适配器推荐，可选 Neo4j）、GraphRAG、Agentic Traversal、增强逻辑不一致检测器

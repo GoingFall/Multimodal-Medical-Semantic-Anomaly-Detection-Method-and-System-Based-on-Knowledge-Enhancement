@@ -1,0 +1,6 @@
+# 细粒度异常检测模块依赖（阶段 1）
+# 安装：pip install -r requirements.txt 或 pip install -e ".[dev]"
+pyyaml>=6.0
+pydantic>=2.0
+hypothesis>=6.0
+pytest>=7.0
